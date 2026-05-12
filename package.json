@@ -9,12 +9,7 @@
     "test": "jest --verbose --forceExit --detectOpenHandles",
     "test:coverage": "jest --coverage --verbose --forceExit --detectOpenHandles"
   },
-  "keywords": [
-    "payment",
-    "gateway",
-    "backend",
-    "express"
-  ],
+  "keywords": ["payment", "gateway", "backend", "express"],
   "author": "",
   "license": "ISC",
   "dependencies": {

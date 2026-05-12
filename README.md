@@ -179,6 +179,46 @@ curl -X POST http://localhost:3000/api/webhooks/payment \
             └──────────┘
 ```
 
+## Database ERD
+
+![ERD Diagram](docs/erd_diagram.png)
+
+### Tables & Relationships
+
+| Table | Purpose | Key Columns |
+|-------|---------|-------------|
+| **payments** | Core payment records | `id` (PK), `status`, `version` (optimistic lock), `idempotency_key` (UNIQUE) |
+| **payment_events** | Append-only audit trail | `payment_id` (FK → payments), `event_type`, `old_status` → `new_status` |
+| **idempotency_keys** | Cached responses for duplicate prevention | `key` (PK), `payment_id` (FK → payments), `response` (JSON) |
+
+**Relationships:**
+- `payments` → `payment_events` — **One-to-Many** (each payment has 1+ events)
+- `payments` → `idempotency_keys` — **One-to-Zero-or-One** (only if client sent an Idempotency-Key header)
+
+## Payment State Machine
+
+![State Machine](docs/state_machine.png)
+
+## Postman Collection
+
+Import the included Postman collection to test all endpoints interactively:
+
+```
+Payment_Processing_System.postman_collection.json
+```
+
+**How to import:**
+1. Open Postman → **Import** → drag the JSON file
+2. The `{{baseUrl}}` variable defaults to `http://localhost:3000`
+3. Run **"Create Payment"** first — it auto-stores the `paymentId` for subsequent requests
+4. Run the collection in order, or use Postman's **Collection Runner** to execute all requests at once
+
+**What's included:**
+- 14 requests covering every endpoint
+- Pre-built **test scripts** with assertions (green = pass, red = fail)
+- **Sample responses** for every request (success + error cases)
+- Organised into 4 folders: Health, Payments, Webhooks, Error Cases
+
 ## Design Decisions
 
 ### Why SQLite?
@@ -192,6 +232,9 @@ The `version` column on the payments table ensures that concurrent updates don't
 
 ### Why a Circuit Breaker?
 When the simulated gateway starts failing, the circuit breaker stops sending requests for a cool-down period. This prevents wasting resources and gives the "gateway" time to recover.
+
+### Why Non-Retryable vs Retryable Errors?
+Explicit gateway declines are marked `nonRetryable` and skip further retry attempts. Only transient failures (timeouts, network errors) trigger the exponential backoff retry loop. This avoids pointlessly repeating a request that will always be rejected.
 
 ## Project Structure
 
@@ -225,7 +268,9 @@ tests/
 ├── unit/
 │   ├── retryService.test.js
 │   ├── gatewayService.test.js
-│   └── circuitBreaker.test.js
+│   ├── circuitBreaker.test.js
+│   ├── paymentService.test.js
+│   └── idempotency.test.js
 └── integration/
     ├── paymentFlow.test.js
     └── webhook.test.js

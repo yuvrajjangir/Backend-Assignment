@@ -1,0 +1,650 @@
+{
+  "info": {
+    "name": "Payment Processing System",
+    "description": "Complete API collection for the Payment Processing System.\n\nFeatures tested:\n- Payment CRUD & lifecycle\n- Retry with exponential backoff\n- Idempotency key support\n- Webhook handling (success, conflict, validation)\n- Input validation & error handling\n- Health check with circuit breaker state",
+    "version": "1.0.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "paymentId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health & System",
+      "description": "System health and documentation endpoints.",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "health"]
+            },
+            "description": "Returns the server health status and current circuit breaker state."
+          },
+          "response": [
+            {
+              "name": "200 — Healthy",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"status\": \"healthy\",\n  \"timestamp\": \"2026-05-12T09:44:49.587Z\",\n  \"circuitBreaker\": \"CLOSED\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Payments",
+      "description": "Core payment lifecycle — create, read, process, and view event history.",
+      "item": [
+        {
+          "name": "Create Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.id) {",
+                  "    pm.collectionVariables.set('paymentId', res.data.id);",
+                  "    console.log('Stored paymentId:', res.data.id);",
+                  "}",
+                  "",
+                  "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Payment is in PENDING state', () => pm.expect(res.data.status).to.eql('PENDING'));",
+                  "pm.test('Version starts at 1', () => pm.expect(res.data.version).to.eql(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 99.99,\n  \"currency\": \"USD\",\n  \"description\": \"Order #12345\",\n  \"customerEmail\": \"user@example.com\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments"]
+            },
+            "description": "Creates a new payment in PENDING state. The payment ID is auto-stored in a collection variable for subsequent requests."
+          },
+          "response": [
+            {
+              "name": "201 — Payment Created",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"8230d416-04d9-410d-8027-3b2a10a1f600\",\n    \"amount\": 99.99,\n    \"currency\": \"USD\",\n    \"status\": \"PENDING\",\n    \"description\": \"Order #12345\",\n    \"customer_email\": \"user@example.com\",\n    \"gateway_ref\": null,\n    \"retry_count\": 0,\n    \"max_retries\": 3,\n    \"version\": 1,\n    \"idempotency_key\": null,\n    \"created_at\": \"2026-05-12 09:44:52\",\n    \"updated_at\": \"2026-05-12 09:44:52\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create Payment (with Idempotency Key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "pm.test('Status code is 201 or 200', () => {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});",
+                  "pm.test('Has idempotency key stored', () => {",
+                  "    pm.expect(res.data.idempotency_key).to.eql('order-unique-abc-123');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "order-unique-abc-123" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 50,\n  \"currency\": \"GBP\",\n  \"description\": \"Idempotency test\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments"]
+            },
+            "description": "Creates a payment with an Idempotency-Key header. Send this request twice — the second call returns the cached response with `idempotent: true` and no duplicate payment is created."
+          },
+          "response": [
+            {
+              "name": "201 — First Call",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"9af4ab66-edc8-4d7c-901b-51c2b4b4927b\",\n    \"amount\": 50,\n    \"currency\": \"GBP\",\n    \"status\": \"PENDING\",\n    \"idempotency_key\": \"order-unique-abc-123\",\n    \"version\": 1\n  }\n}"
+            },
+            {
+              "name": "200 — Duplicate (Cached)",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"9af4ab66-edc8-4d7c-901b-51c2b4b4927b\",\n    \"amount\": 50,\n    \"currency\": \"GBP\",\n    \"status\": \"PENDING\",\n    \"idempotency_key\": \"order-unique-abc-123\",\n    \"version\": 1\n  },\n  \"idempotent\": true\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Payment by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns correct payment ID', () => {",
+                  "    const res = pm.response.json();",
+                  "    pm.expect(res.data.id).to.eql(pm.collectionVariables.get('paymentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "{{paymentId}}"]
+            },
+            "description": "Retrieves a single payment by its UUID."
+          },
+          "response": [
+            {
+              "name": "200 — Payment Found",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"8230d416-04d9-410d-8027-3b2a10a1f600\",\n    \"amount\": 99.99,\n    \"currency\": \"USD\",\n    \"status\": \"PENDING\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List All Payments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "const res = pm.response.json();",
+                  "pm.test('Has pagination fields', () => {",
+                  "    pm.expect(res).to.have.property('total');",
+                  "    pm.expect(res).to.have.property('page');",
+                  "    pm.expect(res).to.have.property('limit');",
+                  "});",
+                  "pm.test('Returns an array of payments', () => {",
+                  "    pm.expect(res.payments).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            },
+            "description": "Lists all payments with pagination. The `limit` is capped at 100 per page."
+          },
+          "response": [
+            {
+              "name": "200 — Paginated List",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"payments\": [{\"id\": \"...\", \"amount\": 99.99, \"status\": \"PENDING\"}],\n  \"total\": 1,\n  \"page\": 1,\n  \"limit\": 20\n}"
+            }
+          ]
+        },
+        {
+          "name": "Process Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "const res = pm.response.json();",
+                  "pm.test('Payment reached a terminal state', () => {",
+                  "    pm.expect(['SUCCESS', 'FAILED']).to.include(res.data.status);",
+                  "});",
+                  "pm.test('Version has been incremented', () => {",
+                  "    pm.expect(res.data.version).to.be.greaterThan(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/process",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "{{paymentId}}", "process"]
+            },
+            "description": "Processes a PENDING payment through the gateway simulator.\n\nThis triggers:\n1. State transition PENDING → PROCESSING\n2. Gateway call (with circuit breaker protection)\n3. Retry with exponential backoff on transient failures\n4. Final state: SUCCESS or FAILED\n\nNote: Gateway results are random — you may see either outcome."
+          },
+          "response": [
+            {
+              "name": "200 — Processed (SUCCESS)",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"47581de3-bb81-4eae-87d0-7139d4791f37\",\n    \"amount\": 150,\n    \"status\": \"SUCCESS\",\n    \"gateway_ref\": \"GW-1778579212346-z1ikgq\",\n    \"retry_count\": 0,\n    \"version\": 3\n  }\n}"
+            },
+            {
+              "name": "200 — Processed (FAILED — Decline)",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"id\": \"8230d416-04d9-410d-8027-3b2a10a1f600\",\n    \"amount\": 99.99,\n    \"status\": \"FAILED\",\n    \"gateway_ref\": null,\n    \"retry_count\": 0,\n    \"version\": 3\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Process Payment (Re-Process — Should Fail)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Error message mentions current state', () => {",
+                  "    const res = pm.response.json();",
+                  "    pm.expect(res.error).to.include('Cannot process payment');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/process",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "{{paymentId}}", "process"]
+            },
+            "description": "Attempts to re-process a payment that is already in a terminal state (SUCCESS or FAILED). Should return 409 Conflict."
+          },
+          "response": [
+            {
+              "name": "409 — Cannot Re-Process",
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": \"Cannot process payment in FAILED state\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Payment Events (Audit Trail)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "const res = pm.response.json();",
+                  "pm.test('Returns an array of events', () => {",
+                  "    pm.expect(res.data).to.be.an('array');",
+                  "    pm.expect(res.data.length).to.be.greaterThan(0);",
+                  "});",
+                  "pm.test('First event is PAYMENT_CREATED', () => {",
+                  "    pm.expect(res.data[0].event_type).to.eql('PAYMENT_CREATED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/{{paymentId}}/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "{{paymentId}}", "events"]
+            },
+            "description": "Retrieves the full audit trail for a payment — every status change with timestamps and metadata."
+          },
+          "response": [
+            {
+              "name": "200 — Event History",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"data\": [\n    {\n      \"event_type\": \"PAYMENT_CREATED\",\n      \"old_status\": null,\n      \"new_status\": \"PENDING\",\n      \"details\": \"{\\\"amount\\\":99.99,\\\"currency\\\":\\\"USD\\\"}\"\n    },\n    {\n      \"event_type\": \"STATUS_CHANGED\",\n      \"old_status\": \"PENDING\",\n      \"new_status\": \"PROCESSING\"\n    },\n    {\n      \"event_type\": \"STATUS_CHANGED\",\n      \"old_status\": \"PROCESSING\",\n      \"new_status\": \"FAILED\"\n    }\n  ]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "description": "Simulated gateway webhook callbacks. These endpoints mimic what a real payment gateway (Stripe, Razorpay, etc.) would POST to your server asynchronously.",
+      "item": [
+        {
+          "name": "Webhook — SUCCESS Callback",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                  "const res = pm.response.json();",
+                  "pm.test('Callback is acknowledged', () => {",
+                  "    pm.expect(res.acknowledged).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"{{paymentId}}\",\n  \"status\": \"SUCCESS\",\n  \"gatewayRef\": \"GW-webhook-12345\",\n  \"timestamp\": \"2026-05-12T15:00:00Z\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhooks/payment",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "webhooks", "payment"]
+            },
+            "description": "Simulates a SUCCESS callback from the external gateway. If the payment is already in a terminal state, the webhook is acknowledged but the status is NOT changed."
+          },
+          "response": [
+            {
+              "name": "200 — Status Updated",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"acknowledged\": true,\n  \"message\": \"Status updated\",\n  \"payment\": { \"status\": \"SUCCESS\" }\n}"
+            },
+            {
+              "name": "200 — Already Finalised (Ignored)",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"acknowledged\": true,\n  \"message\": \"Payment already finalised\",\n  \"payment\": { \"status\": \"SUCCESS\" }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Webhook — FAILED Callback",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentId\": \"{{paymentId}}\",\n  \"status\": \"FAILED\",\n  \"gatewayRef\": \"GW-fail-67890\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhooks/payment",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "webhooks", "payment"]
+            },
+            "description": "Simulates a FAILED callback. If sent after a SUCCESS, demonstrates that conflicting late callbacks are safely ignored."
+          },
+          "response": []
+        },
+        {
+          "name": "Webhook — Missing paymentId (Validation Error)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error says paymentId is required', () => {",
+                  "    const res = pm.response.json();",
+                  "    pm.expect(res.details).to.include('paymentId is required');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"SUCCESS\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhooks/payment",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "webhooks", "payment"]
+            },
+            "description": "Sends a webhook without the required paymentId field. Should return 400 with validation details."
+          },
+          "response": [
+            {
+              "name": "400 — Validation Error",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": \"Validation failed\",\n  \"details\": [\"paymentId is required\"]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Error Cases",
+      "description": "Endpoints that intentionally trigger error responses to verify validation and error handling.",
+      "item": [
+        {
+          "name": "Get Non-Existent Payment (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error says payment not found', () => {",
+                  "    pm.expect(pm.response.json().error).to.eql('Payment not found');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/does-not-exist",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments", "does-not-exist"]
+            },
+            "description": "Attempts to fetch a payment with a non-existent ID."
+          },
+          "response": [
+            {
+              "name": "404 — Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": \"Payment not found\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create Payment — Negative Amount (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Validation error for amount', () => {",
+                  "    const res = pm.response.json();",
+                  "    pm.expect(res.details).to.include('amount must be a positive number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": -10\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments"]
+            },
+            "description": "Attempts to create a payment with a negative amount."
+          },
+          "response": [
+            {
+              "name": "400 — Negative Amount",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": \"Validation failed\",\n  \"details\": [\"amount must be a positive number\"]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create Payment — Invalid Currency (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Validation error for currency', () => {",
+                  "    const res = pm.response.json();",
+                  "    pm.expect(res.details[0]).to.include('3-letter ISO code');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10,\n  \"currency\": \"ABCD\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments"]
+            },
+            "description": "Attempts to create a payment with an invalid 4-letter currency code."
+          },
+          "response": [
+            {
+              "name": "400 — Invalid Currency",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": \"Validation failed\",\n  \"details\": [\"currency must be a 3-letter ISO code (e.g. USD, EUR)\"]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create Payment — Missing Amount (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currency\": \"EUR\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payments"]
+            },
+            "description": "Attempts to create a payment without the required amount field."
+          },
+          "response": [
+            {
+              "name": "400 — Missing Amount",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": \"Validation failed\",\n  \"details\": [\"amount is required\"]\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
